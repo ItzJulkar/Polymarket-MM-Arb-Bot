@@ -34,6 +34,14 @@ class SettingsTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(Settings.from_env().mode, "dry_run")
 
+    def test_reads_btc_eth_5m_and_fifty_dollar_paper_balance(self):
+        env = {"MODE": "dry_run", "SYMBOLS": "btc,eth", "WINDOWS": "300", "PAPER_BALANCE": "50"}
+        with patch.dict(os.environ, env, clear=True):
+            settings = Settings.from_env()
+        self.assertEqual(settings.symbols, ("btc", "eth"))
+        self.assertEqual(settings.windows, (300,))
+        self.assertEqual(settings.paper_balance, Decimal("50"))
+
 
 class MonitorTests(unittest.TestCase):
     def test_scan_returns_real_book_metrics_quotes_and_fee_adjusted_arb(self):
@@ -48,6 +56,20 @@ class MonitorTests(unittest.TestCase):
         self.assertTrue(result["arb"]["executable"])
         self.assertEqual(len(result["shadow_quotes"]), 2)
         self.assertTrue(all(q["post_only"] for q in result["shadow_quotes"]))
+        self.assertGreaterEqual(result["latency_ms"]["up_book"], 0)
+        self.assertGreaterEqual(result["latency_ms"]["down_book"], 0)
+        self.assertGreaterEqual(result["latency_ms"]["total_scan"], 0)
+
+    def test_cycle_reports_paper_budget(self):
+        market = Market("btc-updown-5m-123", "BTC", "up", "down", Decimal("0.01"), Decimal("5"), time.time() + 180)
+        up = Book((Level(Decimal("0.45"), Decimal("20")),), (Level(Decimal("0.47"), Decimal("20")),))
+        down = Book((Level(Decimal("0.47"), Decimal("20")),), (Level(Decimal("0.48"), Decimal("20")),))
+        monitor = ShadowMonitor(FakeClient(market, up, down), Settings(paper_balance=Decimal("50")))
+        monitor.markets = {market.slug: market}
+        monitor.last_discovery = time.time()
+        result = monitor.cycle()
+        self.assertEqual(result["paper"]["starting_balance"], "50")
+        self.assertEqual(result["paper"]["real_orders"], 0)
 
 
 if __name__ == "__main__":

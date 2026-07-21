@@ -1,4 +1,4 @@
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from decimal import Decimal
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -31,6 +31,7 @@ class Settings:
     max_inventory_imbalance: Decimal = Decimal("10")
     min_seconds_to_expiry: int = 30
     workers: int = 8
+    paper_balance: Decimal = Decimal("50")
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -52,6 +53,7 @@ class Settings:
             max_inventory_imbalance=Decimal(os.getenv("MAX_INVENTORY_IMBALANCE", "10")),
             min_seconds_to_expiry=int(os.getenv("MIN_SECONDS_TO_EXPIRY", "30")),
             workers=int(os.getenv("WORKERS", "8")),
+            paper_balance=Decimal(os.getenv("PAPER_BALANCE", "50")),
         )
 
 
@@ -92,11 +94,12 @@ class ShadowMonitor:
         return sorted(found.values(), key=lambda x: x.slug)
 
     def scan_market(self, market: Market) -> dict:
+        scan_started = time.perf_counter()
         with ThreadPoolExecutor(max_workers=2) as pool:
-            up_future = pool.submit(self.client.book, market.up_token)
-            down_future = pool.submit(self.client.book, market.down_token)
-            up = up_future.result()
-            down = down_future.result()
+            up_future = pool.submit(self._timed_book, market.up_token)
+            down_future = pool.submit(self._timed_book, market.down_token)
+            up, up_ms = up_future.result()
+            down, down_ms = down_future.result()
 
         arb = evaluate_complete_set_arb(
             up,
@@ -121,6 +124,11 @@ class ShadowMonitor:
             "slug": market.slug,
             "question": market.question,
             "seconds_to_expiry": max(0, round(market.end_ts - time.time(), 3)),
+            "latency_ms": {
+                "up_book": up_ms,
+                "down_book": down_ms,
+                "total_scan": round((time.perf_counter() - scan_started) * 1000, 2),
+            },
             "up": {"best_bid": str(up.best_bid) if up.best_bid is not None else None, "best_ask": str(up.best_ask) if up.best_ask is not None else None},
             "down": {"best_bid": str(down.best_bid) if down.best_bid is not None else None, "best_ask": str(down.best_ask) if down.best_ask is not None else None},
             "arb": {
@@ -137,6 +145,11 @@ class ShadowMonitor:
                 for q in quotes
             ],
         }
+
+    def _timed_book(self, token_id: str):
+        started = time.perf_counter()
+        book = self.client.book(token_id)
+        return book, round((time.perf_counter() - started) * 1000, 2)
 
     def cycle(self) -> dict:
         started = time.time()
@@ -155,6 +168,11 @@ class ShadowMonitor:
                     self.errors += 1
                     rows.append({"slug": futures[future], "error": f"{type(exc).__name__}: {exc}"})
         self.cycles += 1
+        quote_notional = sum(
+            Decimal(quote["price"]) * Decimal(quote["size"])
+            for row in rows
+            for quote in row.get("shadow_quotes", [])
+        )
         return {
             "mode": self.settings.mode,
             "live_orders_enabled": False,
@@ -164,6 +182,13 @@ class ShadowMonitor:
             "active_markets": len(self.markets),
             "arb_opportunities_total": self.arb_opportunities,
             "errors_total": self.errors,
+            "paper": {
+                "starting_balance": str(self.settings.paper_balance),
+                "cash": str(self.settings.paper_balance),
+                "real_orders": 0,
+                "shadow_quote_notional": str(quote_notional),
+                "within_budget": quote_notional <= self.settings.paper_balance,
+            },
             "markets": sorted(rows, key=lambda x: x["slug"]),
             "accounting_note": "Shadow quotes are recommendations, not assumed fills or profit. Maker rebates require actual fills; liquidity rewards are not estimated as guaranteed income.",
         }
