@@ -9,7 +9,7 @@ User=ubuntu
 WorkingDirectory=/home/ubuntu/poly-mm-arb-bot
 EnvironmentFile=/home/ubuntu/poly-mm-arb-bot/.env
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/home/ubuntu/poly-mm-arb-bot/.venv/bin/python -m polybot --state /home/ubuntu/poly-mm-arb-bot/state/status.json
+ExecStart=/home/ubuntu/poly-mm-arb-bot/.venv/bin/python -m polybot.ws_monitor
 Restart=always
 RestartSec=3
 NoNewPrivileges=true

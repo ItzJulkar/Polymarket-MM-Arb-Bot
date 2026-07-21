@@ -60,6 +60,16 @@ class MonitorTests(unittest.TestCase):
         self.assertGreaterEqual(result["latency_ms"]["down_book"], 0)
         self.assertGreaterEqual(result["latency_ms"]["total_scan"], 0)
 
+    def test_cached_analysis_preserves_websocket_latency(self):
+        market = Market("btc-updown-5m-123", "BTC", "up", "down", Decimal("0.01"), Decimal("5"), time.time() + 180)
+        up = Book((Level(Decimal("0.45"), Decimal("20")),), (Level(Decimal("0.47"), Decimal("20")),))
+        down = Book((Level(Decimal("0.47"), Decimal("20")),), (Level(Decimal("0.48"), Decimal("20")),))
+        result = ShadowMonitor(FakeClient(market, up, down), Settings()).analyze_market(
+            market, up, down, {"transport": "websocket", "feed_age": 12.5, "local_processing": 0.4}
+        )
+        self.assertEqual(result["latency_ms"]["transport"], "websocket")
+        self.assertEqual(result["latency_ms"]["feed_age"], 12.5)
+
     def test_cycle_reports_paper_budget(self):
         market = Market("btc-updown-5m-123", "BTC", "up", "down", Decimal("0.01"), Decimal("5"), time.time() + 180)
         up = Book((Level(Decimal("0.45"), Decimal("20")),), (Level(Decimal("0.47"), Decimal("20")),))

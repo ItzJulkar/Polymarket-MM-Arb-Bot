@@ -4,8 +4,10 @@ Status: dry-run shadow monitor. Live order placement is deliberately hard-blocke
 
 ## What it monitors
 
-- Current BTC, ETH, XRP and HYPE 5-minute and 15-minute Up/Down markets.
+- Current BTC and ETH 5-minute Up/Down markets by default.
+- Event-driven CLOB WebSocket books, with REST discovery/resync fallback.
 - Both CLOB books, including depth rather than only top-of-book prices.
+- Per-market server-timestamp age, local processing time and decision-latency telemetry.
 - Fee-adjusted complete-set arbitrage: buy equal Up and Down shares only when the guaranteed $1 payout exceeds both VWAP costs, both taker fees and `MIN_ARB_NET`.
 - Two-sided post-only maker quote recommendations, tick-aligned and capped by `MAX_PAIR_COST`.
 - Expiry guard and inventory-skew design hooks.

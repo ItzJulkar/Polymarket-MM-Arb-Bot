@@ -32,6 +32,7 @@ class Settings:
     min_seconds_to_expiry: int = 30
     workers: int = 8
     paper_balance: Decimal = Decimal("50")
+    max_feed_age_ms: float = 500.0
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -54,6 +55,7 @@ class Settings:
             min_seconds_to_expiry=int(os.getenv("MIN_SECONDS_TO_EXPIRY", "30")),
             workers=int(os.getenv("WORKERS", "8")),
             paper_balance=Decimal(os.getenv("PAPER_BALANCE", "50")),
+            max_feed_age_ms=float(os.getenv("MAX_FEED_AGE_MS", "500")),
         )
 
 
@@ -101,6 +103,20 @@ class ShadowMonitor:
             up, up_ms = up_future.result()
             down, down_ms = down_future.result()
 
+        return self.analyze_market(
+            market,
+            up,
+            down,
+            {
+                "transport": "rest",
+                "up_book": up_ms,
+                "down_book": down_ms,
+                "total_scan": round((time.perf_counter() - scan_started) * 1000, 2),
+            },
+        )
+
+    def analyze_market(self, market: Market, up, down, latency_ms: dict) -> dict:
+
         arb = evaluate_complete_set_arb(
             up,
             down,
@@ -124,11 +140,7 @@ class ShadowMonitor:
             "slug": market.slug,
             "question": market.question,
             "seconds_to_expiry": max(0, round(market.end_ts - time.time(), 3)),
-            "latency_ms": {
-                "up_book": up_ms,
-                "down_book": down_ms,
-                "total_scan": round((time.perf_counter() - scan_started) * 1000, 2),
-            },
+            "latency_ms": latency_ms,
             "up": {"best_bid": str(up.best_bid) if up.best_bid is not None else None, "best_ask": str(up.best_ask) if up.best_ask is not None else None},
             "down": {"best_bid": str(down.best_bid) if down.best_bid is not None else None, "best_ask": str(down.best_ask) if down.best_ask is not None else None},
             "arb": {
