@@ -1,6 +1,6 @@
 # Polymarket BTC 5-minute MM paper execution bot
 
-Status: conservative paper execution on real CLOB WebSocket data. Live order placement is deliberately hard-blocked.
+Status: conservative paper execution on real CLOB WebSocket data. The paper daemon is hard-blocked from live orders. A separate, explicitly armed one-market live probe exists for bounded execution-path validation.
 
 ## Current $20 profile
 
@@ -56,7 +56,7 @@ The initial queue-aware run without the pre-trade rescue-edge filter completed 1
 
 ## Accounting truth
 
-- `real_orders` remains zero; live orders are disabled.
+- `real_orders` remains zero in the paper daemon. The isolated `live_once` probe records its acknowledged real order separately.
 - `fills` are conservative paper fills, not real fills.
 - A completed YES+NO pair is merged at $1 in paper accounting. Official market-maker inventory docs support gasless merge through the Relayer flow; a future live implementation must execute and confirm that merge.
 - Maker rebates require actual maker fills and are not included in core P&L.
@@ -90,8 +90,31 @@ Runtime files:
 - `state/status.json`: current market and performance summary.
 - `state/paper-ledger.json`: persistent paper orders, fills, positions and P&L.
 
+## Isolated one-market live probe
+
+`python -m polybot.live_once` is deliberately separate from the paper daemon. It is an execution-path probe, not a claim that the full two-sided market-making strategy is live-ready.
+
+Hard limits and behavior:
+
+- BTC five-minute market only.
+- Exactly one acknowledged five-share post-only BUY order.
+- Maximum submitted notional of $5; the selected quote is normally lower.
+- Requires the exact `LIVE_ACK=I_ACCEPT_REAL_LOSS` value, a valid signer, funder, and verified signature type 3.
+- Registers the CLOB heartbeat before posting, polls the exact order every 100 ms, cancels only that order after any partial/full fill, and cancels at least 30 seconds before expiry otherwise.
+- Retries a transient specific-order cancellation and verifies that the exact order is absent from open orders.
+- Any filled shares remain directional inventory until sold or the market resolves. The filled notional can be lost. The runner does not pretend it merged, hedged, or realized profit.
+- Secrets belong only in the ignored `.env` file or runtime environment, never in Git.
+
+Example after securely configuring `.env`:
+
+```bash
+LIVE_ACK=I_ACCEPT_REAL_LOSS .venv/bin/python -m polybot.live_once
+```
+
+The result is persisted to `state/live-once.json` without the private key or API secret.
+
 ## Safety gate
 
-`MODE` must equal `dry_run`. Any other value stops startup with `LIVE TRADING IS DISABLED`.
+The paper monitor's `MODE` must equal `dry_run`; any other value stops startup with `LIVE TRADING IS DISABLED`. Live execution is available only through the separately armed `polybot.live_once` module.
 
-Before live mode exists, the project still needs authenticated user-WebSocket reconciliation, order acknowledgement/cancel confirmation, heartbeat-based cancel-all, signer/funder/signature verification, collateral/allowance checks, and confirmed gasless merge execution. No wallet or API credentials belong in this repository.
+Before the full two-sided market-making engine can run live, the project still needs authenticated user-WebSocket reconciliation, paired-order atomic risk management, partial-fill hedging, and confirmed merge execution. The one-market probe is intentionally narrower. No wallet or API credentials belong in this repository.

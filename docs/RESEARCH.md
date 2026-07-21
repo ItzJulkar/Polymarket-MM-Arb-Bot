@@ -115,7 +115,7 @@ Official sources:
 - All halt paths cancel resting paper orders and block later fills; the loss halt uses UTC-day realized P&L rather than lifetime net P&L.
 - Ledger schema and risk/accounting configuration must match exactly on load.
 - Maker orders, rescue orders, partial fills, completed pairs, wins, losses, fees, realized P&L and worst-case P&L are separate counters.
-- Real orders remain hard-disabled.
+- Real orders remain hard-disabled in the paper daemon. A separate one-order live probe is isolated from this strategy.
 
 ## First VPS paper result and model correction
 
@@ -129,12 +129,24 @@ The first queue-aware deployment before the rescue-edge entry filter processed 7
 
 This rejects the naïve strategy as configured. It also exposed a 2.14-share partial maker fill. Because current metadata requires a five-share minimum order, an exact 2.14-share CLOB rescue would be invalid. The model now halts with unresolved inventory on any sub-minimum partial fill rather than crediting a fake rescue. The losing ledger is archived on the VPS.
 
-## Remaining blockers before live
+## One-order live execution probe
 
-1. Verify the deposited collateral balance, funder/proxy, signer, signature type and exchange allowance without placing an order.
-2. Derive valid L2 credentials from the correct signer rather than reuse Builder credentials.
-3. Implement authenticated user-WebSocket reconciliation and idempotent processing across MATCHED/MINED/CONFIRMED/FAILED updates.
-4. Implement post-only create acknowledgement, cancel confirmation, startup/shutdown cancel-all and heartbeat safety.
-5. Implement and confirm gasless merge transactions.
-6. Run the conservative paper engine long enough to report meaningful completed trades, one-sided incidents, net P&L and drawdown.
-7. Do not enable live mode unless evidence shows positive net performance without counting unknown rewards.
+On 2026-07-22 the isolated five-share, post-only, maximum-$5 probe successfully completed signer/funder authentication and pre-trade readiness:
+
+- Signature type 3 resolved the funded deposit wallet.
+- Collateral balance reported exactly $20 USDC.
+- All three CLOB collateral allowances were non-zero.
+- There were zero pre-existing open orders.
+- The runner reached the real `POST /order` submission call for the next BTC five-minute market.
+- Polymarket rejected the submission with HTTP 403: `Trading restricted in your region`.
+- Post-rejection reconciliation reported zero open orders and the unchanged $20 balance. No order was accepted and no funds moved.
+
+The repository does not bypass or disguise Polymarket's regional restriction. The live probe remains useful for an account and runtime location where Polymarket explicitly permits trading.
+
+## Remaining blockers before full two-sided live MM
+
+1. Implement authenticated user-WebSocket reconciliation and idempotent processing across MATCHED/MINED/CONFIRMED/FAILED updates.
+2. Implement paired-order atomic risk management and exact partial-fill hedging; the isolated probe intentionally places only one directional order.
+3. Implement and confirm gasless merge transactions.
+4. Run the conservative paper engine long enough to report meaningful completed trades, one-sided incidents, net P&L and drawdown.
+5. Do not enable the full market-making loop unless evidence shows positive net performance without counting unknown rewards.
