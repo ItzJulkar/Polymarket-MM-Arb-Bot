@@ -20,27 +20,34 @@ from .core import (
 @dataclass(frozen=True)
 class Settings:
     mode: str = "dry_run"
-    symbols: tuple[str, ...] = ("btc", "eth", "xrp", "hype")
-    windows: tuple[int, ...] = (300, 900)
+    symbols: tuple[str, ...] = ("btc",)
+    windows: tuple[int, ...] = (300,)
     poll_seconds: float = 1.0
     discovery_seconds: float = 10.0
     arb_size: Decimal = Decimal("5")
     min_arb_net: Decimal = Decimal("0.02")
     quote_size: Decimal = Decimal("5")
     max_pair_cost: Decimal = Decimal("0.96")
-    max_inventory_imbalance: Decimal = Decimal("10")
+    max_inventory_imbalance: Decimal = Decimal("5")
     min_seconds_to_expiry: int = 30
     workers: int = 8
-    paper_balance: Decimal = Decimal("50")
+    paper_balance: Decimal = Decimal("20")
     max_feed_age_ms: float = 500.0
+    max_rescue_loss: Decimal = Decimal("0.25")
+    max_daily_loss: Decimal = Decimal("1")
+    unhedged_timeout_ms: int = 250
+    rescue_cooldown_ms: int = 5000
+    rescue_slippage_ticks: int = 1
+    min_rescue_edge: Decimal = Decimal("0.02")
+    maker_arrival_latency_ms: int = 100
 
     @classmethod
     def from_env(cls) -> "Settings":
         mode = os.getenv("MODE", "dry_run").strip().lower()
         if mode != "dry_run":
             raise RuntimeError("LIVE TRADING IS DISABLED: rotate exposed keys, validate paper results, and configure explicit risk approval first")
-        symbols = tuple(x.strip().lower() for x in os.getenv("SYMBOLS", "btc,eth,xrp,hype").split(",") if x.strip())
-        windows = tuple(int(x.strip()) for x in os.getenv("WINDOWS", "300,900").split(",") if x.strip())
+        symbols = tuple(x.strip().lower() for x in os.getenv("SYMBOLS", "btc").split(",") if x.strip())
+        windows = tuple(int(x.strip()) for x in os.getenv("WINDOWS", "300").split(",") if x.strip())
         return cls(
             mode=mode,
             symbols=symbols,
@@ -51,11 +58,18 @@ class Settings:
             min_arb_net=Decimal(os.getenv("MIN_ARB_NET", "0.02")),
             quote_size=Decimal(os.getenv("QUOTE_SIZE", "5")),
             max_pair_cost=Decimal(os.getenv("MAX_PAIR_COST", "0.96")),
-            max_inventory_imbalance=Decimal(os.getenv("MAX_INVENTORY_IMBALANCE", "10")),
+            max_inventory_imbalance=Decimal(os.getenv("MAX_INVENTORY_IMBALANCE", "5")),
             min_seconds_to_expiry=int(os.getenv("MIN_SECONDS_TO_EXPIRY", "30")),
             workers=int(os.getenv("WORKERS", "8")),
-            paper_balance=Decimal(os.getenv("PAPER_BALANCE", "50")),
+            paper_balance=Decimal(os.getenv("PAPER_BALANCE", "20")),
             max_feed_age_ms=float(os.getenv("MAX_FEED_AGE_MS", "500")),
+            max_rescue_loss=Decimal(os.getenv("MAX_RESCUE_LOSS", "0.25")),
+            max_daily_loss=Decimal(os.getenv("MAX_DAILY_LOSS", "1")),
+            unhedged_timeout_ms=int(os.getenv("UNHEDGED_TIMEOUT_MS", "250")),
+            rescue_cooldown_ms=int(os.getenv("RESCUE_COOLDOWN_MS", "5000")),
+            rescue_slippage_ticks=int(os.getenv("RESCUE_SLIPPAGE_TICKS", "1")),
+            min_rescue_edge=Decimal(os.getenv("MIN_RESCUE_EDGE", "0.02")),
+            maker_arrival_latency_ms=int(os.getenv("MAKER_ARRIVAL_LATENCY_MS", "100")),
         )
 
 
@@ -115,7 +129,15 @@ class ShadowMonitor:
             },
         )
 
-    def analyze_market(self, market: Market, up, down, latency_ms: dict) -> dict:
+    def analyze_market(
+        self,
+        market: Market,
+        up,
+        down,
+        latency_ms: dict,
+        up_inventory: Decimal = Decimal("0"),
+        down_inventory: Decimal = Decimal("0"),
+    ) -> dict:
 
         arb = evaluate_complete_set_arb(
             up,
@@ -127,8 +149,8 @@ class ShadowMonitor:
             market,
             up,
             down,
-            Decimal("0"),
-            Decimal("0"),
+            up_inventory,
+            down_inventory,
             QuoteConfig(
                 size=self.settings.quote_size,
                 max_pair_cost=self.settings.max_pair_cost,

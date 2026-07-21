@@ -1,5 +1,5 @@
 [Unit]
-Description=Polymarket MM + complete-set arb shadow monitor
+Description=Polymarket BTC 5m conservative paper execution bot
 After=network-online.target
 Wants=network-online.target
 

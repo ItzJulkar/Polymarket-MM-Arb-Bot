@@ -1,4 +1,6 @@
-# Research notes — 2026-07-21
+# Research notes — 2026-07-22
+
+Only current official Polymarket documentation, live Gamma/CLOB metadata, live WebSocket payloads and official client semantics are treated as authoritative here.
 
 ## Maker rebates
 
@@ -8,72 +10,131 @@ Official source: https://docs.polymarket.com/market-makers/maker-rebates
 - Paid daily in pUSD; minimum accrued payout is $1.
 - Crypto currently allocates 20% of collected taker fees to the maker pool.
 - Weight is calculated per filled maker order with `C * feeRate * p * (1-p)`.
-- Daily share is `(maker fee-equivalent / total market fee-equivalent) * market rebate pool`.
-- Competition is per market. Therefore no bot can know its final rebate from its own fill alone.
+- Daily share is `(your fee-equivalent / total market fee-equivalent) * rebate pool`.
+- Competition is per market. Rebates cannot be known from one fill and are excluded from strategy edge.
 
 ## Liquidity rewards are separate
 
 Official source: https://docs.polymarket.com/market-makers/liquidity-rewards
 
-- Resting qualifying orders can score without being filled.
-- Scoring depends on market-specific minimum size, maximum spread, distance from an adjusted midpoint, side balance and sampled epochs.
-- Rewards are paid daily and minimum payout is $1.
-- This bot does not add estimated liquidity rewards to P&L because future score share/reward pool is unknown.
+- Qualifying resting orders can score without filling.
+- Scoring depends on market-specific minimum size, maximum spread, adjusted midpoint distance, side balance, competitors and sampled epochs.
+- Single-sided liquidity can score at reduced weight in the documented midpoint range.
+- Unknown future score share means rewards are excluded from core P&L.
 
-## Taker fees
+## Fees
 
 Official source: https://docs.polymarket.com/trading/fees
 
-- Current crypto formula: `fee = shares * 0.07 * p * (1-p)`.
-- The fee is highest near p=0.50 and symmetric around 0.50.
-- Fees are rounded to five decimal places.
-- Makers pay no trading fee.
-- Fee settings are market-specific and should be read from market metadata/CLOB market info before live trading.
+- Current crypto taker fee: `shares * 0.07 * p * (1-p)`.
+- Makers pay zero trading fee.
+- Fees are rounded to five decimals and are highest near p=0.50.
+- Fee parameters are market-specific and must be checked before live trading.
 
-## Orders and two-leg risk
+## Orders and finality
 
 Official sources:
 
-- https://docs.polymarket.com/trading/orders
 - https://docs.polymarket.com/developers/CLOB/orders/create-order
+- https://docs.polymarket.com/developers/CLOB/orders/get-order
+- https://docs.polymarket.com/developers/CLOB/orders/cancel-orders
+- https://docs.polymarket.com/developers/CLOB/websocket/user-channel
 
-- GTC/GTD are resting limit orders. `postOnly=true` rejects an order that would cross.
-- FOK must execute fully immediately or cancel; FAK may partially fill and cancel the remainder.
-- Batch submission does not make two independently matched outcome orders economically atomic.
-- Complete-set arbitrage must include both order-book VWAPs and both taker fees.
-- If one FOK succeeds and the other fails, the bot has directional exposure. A future live version needs a strict unhedged timeout, maximum rescue loss, position reconciliation and kill switch.
+- All orders are represented as limit orders.
+- GTC/GTD can rest with `postOnly=true`; a crossing post-only order is rejected.
+- FOK must fill completely immediately or cancel. FAK fills available quantity and cancels the remainder.
+- Post-only cannot be combined with FOK/FAK.
+- Order cancellation responses include both `canceled` and `not_canceled`; absence from `canceled` is not confirmation.
+- User WebSocket events provide order and trade updates including order IDs, `size_matched`, maker-order matches and trade role.
+- Trade lifecycle is `MATCHED -> MINED -> CONFIRMED`, with `RETRYING` and terminal `FAILED` paths. `MATCHED` is not final settlement.
+- The heartbeat safety endpoint cancels all open orders if a valid heartbeat is not received within the documented timeout window (10 seconds plus buffer).
+- Batch submission does not make two outcome orders economically atomic.
 
-## Current minimum size and bankroll — verified 2026-07-21
+## Public market WebSocket and paper fills
 
-- Live Gamma and CLOB metadata for the current BTC and ETH 5-minute markets both returned `min_order_size=5`, `tick_size=0.01`, fee rate `0.07`, exponent `1`, and fees enabled.
-- The minimum is **5 outcome-token shares**, not a universal $5 notional. Five shares cost $2.50 at price 0.50, $4.75 at 0.95, or $0.25 at 0.05.
-- Read `min_order_size` and `tick_size` from every discovered market; do not assume all future markets remain at these values.
-- With two markets, 5-share paired quotes and `MAX_PAIR_COST=0.96`, maximum simultaneous base quote notional is `2 * 5 * 0.96 = $9.60`.
-- A conservative stress budget covering those quotes, 10-share one-sided inventory per market at 0.95, and a 0.99 emergency complement hedge including current taker fees is approximately `$48.42` before operational buffer.
-- Therefore `$50` is suitable for shadow testing but tight for live two-market operation. A small live pilot should use at least `$75`; `$100` gives safer cancellation/replacement and rescue headroom. Start with one market before enabling both.
+Official source: https://docs.polymarket.com/developers/CLOB/websocket/market-channel
 
-Observed endpoints:
+- `book` supplies full snapshots.
+- `price_change` supplies incremental level size updates; size zero removes a level.
+- `last_trade_price` supplies `asset_id`, aggressor `side`, `price`, `size`, `timestamp` and fee metadata.
+- `custom_feature_enabled=true` adds best-bid/ask and market lifecycle messages.
+- A live 25-second BTC 5-minute probe on 2026-07-22 observed 372 book events, 9,981 price changes, 385 best-bid/ask events and 185 last-trade events with the documented fields.
 
-- `GET https://clob.polymarket.com/book?token_id=...`
-- `GET https://clob.polymarket.com/clob-markets/{condition_id}`
+Conservative paper-fill rule:
 
-## Authentication
+1. Place a hypothetical post-only BUY after a book snapshot.
+2. Record all public quantity at the same price as queue ahead.
+3. Ignore prior events and BUY-aggressor trades.
+4. For a later SELL-aggressor trade at the quote, consume queue ahead before filling.
+5. Because official docs do not explicitly define `last_trade_price.side` as aggressor side, require a same-token, same-price decrease on the expected bid side within 5 ms before using the public trade as fill evidence.
+6. For a later correlated SELL trade through the quote, the paper order is treated as consumed because actual higher bids had to be crossed first.
+7. Cancellations ahead never reduce estimated queue, intentionally underestimating fills.
 
-- Public market/order-book data requires no credentials.
-- L2 API key/secret/passphrase authenticates CLOB requests but does not replace EIP-712 order signing.
-- Live orders require the correct private signer plus the right `signature_type` and `funder` for the wallet type.
-- Builder credentials are attribution credentials, not trading authority.
-- Chat-pasted keys must be considered compromised and rotated.
+This is stronger than “price touched,” but remains a model rather than proof of real queue priority.
 
-## Implementation conclusion
+## Complete sets and capital recycling
 
-The deployed version is deliberately a real-data shadow monitor:
+Official sources:
 
-1. Discover only currently active BTC and ETH 5-minute markets.
-2. Initialize from REST and consume both full outcome books through the CLOB market WebSocket.
-3. Reject false arbitrage after VWAP and crypto taker fees.
-4. Produce tick-valid, non-crossing, post-only paired quote recommendations capped by combined bid cost.
-5. Stop recommending new quotes near expiry.
-6. Suppress quotes and arbitrage actions when the exchange event timestamp is more than 500 ms old.
-7. Reconnect and perform a REST resync when the WebSocket disconnects.
-8. Never infer maker fills, rebates, liquidity rewards or P&L from an order-book snapshot.
+- https://docs.polymarket.com/developers/CTF/merge
+- https://docs.polymarket.com/market-makers/inventory
+
+- One YES plus one NO can be merged for $1 pUSD.
+- Official market-maker inventory flow supports gasless split/merge/redeem through the Relayer Client.
+- The paper ledger merges completed pairs immediately and records the pair edge as realized.
+- A future live implementation must submit and confirm the merge; paper accounting does not prove that implementation exists.
+
+## Current minimum and $20 profile
+
+- Current BTC 5-minute metadata reports `min_order_size=5` shares and `tick_size=0.01`.
+- Five shares are not $5 notional: at 0.50 they cost $2.50; at 0.95 they cost $4.75.
+- BTC-only paired maker reserve at `5 * 0.96` is at most $4.80.
+- Maximum one-sided inventory is reduced to five shares.
+- Conservative one-market stress estimate: $4.80 paired reserve + $4.75 one-sided inventory + $4.95 emergency complement + approximately $0.00347 extreme-price fee = approximately $14.50347, leaving about $5.49653 from $20.
+- BTC and ETH simultaneous operation remains disabled for this bankroll.
+
+## Implemented risk policy
+
+- BTC 5-minute only.
+- Persistent $20 paper ledger.
+- 500 ms dynamic source-age cutoff.
+- 30-second new-quote expiry cutoff.
+- 100 ms simulated maker-arrival delay.
+- 250 ms one-sided recovery timing, matching current live BTC 5-minute `itode=true` metadata.
+- 50 ms receive timeout/timer cadence so quiet markets cannot postpone the 250 ms recovery check to the stale-feed boundary.
+- Reject every maker quote unless a full-depth complementary rescue, including taker fee and one adverse tick, retains at least $0.02 net edge at quote time.
+- Full-depth, fee-adjusted comparison between complementary hedge and filled-leg exit, with one tick of mandatory adverse slippage.
+- $0.25 maximum loss per rescue.
+- $1 realized daily-loss halt.
+- Five-second cooldown after rescue.
+- Feed failure cancels all paper orders; feed failure while unhedged halts.
+- Freshness is enforced before maker-fill processing, so stale depth cannot generate a paper fill on its way to cancellation.
+- Process restart cancels every persisted paper order because queue priority cannot survive an observation gap; persisted one-sided inventory forces a halt.
+- Restart invalidation is persisted immediately, before market discovery.
+- Public trades have separate timestamps and never make stale cached depth fresh.
+- All halt paths cancel resting paper orders and block later fills; the loss halt uses UTC-day realized P&L rather than lifetime net P&L.
+- Ledger schema and risk/accounting configuration must match exactly on load.
+- Maker orders, rescue orders, partial fills, completed pairs, wins, losses, fees, realized P&L and worst-case P&L are separate counters.
+- Real orders remain hard-disabled.
+
+## First VPS paper result and model correction
+
+The first queue-aware deployment before the rescue-edge entry filter processed 74,316 events and produced:
+
+- 200 maker orders placed.
+- 10 maker fills and 10 taker rescues.
+- 10 completed trades: 0 wins, 10 losses.
+- `-$0.90035` realized P&L and `$0.32385` taker fees.
+- Automatic halt; zero real orders.
+
+This rejects the naïve strategy as configured. It also exposed a 2.14-share partial maker fill. Because current metadata requires a five-share minimum order, an exact 2.14-share CLOB rescue would be invalid. The model now halts with unresolved inventory on any sub-minimum partial fill rather than crediting a fake rescue. The losing ledger is archived on the VPS.
+
+## Remaining blockers before live
+
+1. Verify the deposited collateral balance, funder/proxy, signer, signature type and exchange allowance without placing an order.
+2. Derive valid L2 credentials from the correct signer rather than reuse Builder credentials.
+3. Implement authenticated user-WebSocket reconciliation and idempotent processing across MATCHED/MINED/CONFIRMED/FAILED updates.
+4. Implement post-only create acknowledgement, cancel confirmation, startup/shutdown cancel-all and heartbeat safety.
+5. Implement and confirm gasless merge transactions.
+6. Run the conservative paper engine long enough to report meaningful completed trades, one-sided incidents, net P&L and drawdown.
+7. Do not enable live mode unless evidence shows positive net performance without counting unknown rewards.
