@@ -117,6 +117,10 @@ class FakeLiveClient:
 
 
 class LiveOnceRunnerTests(unittest.TestCase):
+    def run_review_fixture(self, runner):
+        with patch("polybot.live_once.LIVE_PROBE_REVIEW_CLEAR", True):
+            return runner.run()
+
     def make_runner(self, directory, matched="0", seconds=30, cancel_failures=0):
         runner = object.__new__(LiveOnceRunner)
         runner.config = LiveOnceConfig(
@@ -138,7 +142,7 @@ class LiveOnceRunnerTests(unittest.TestCase):
     def test_posts_one_specific_post_only_order_then_confirms_cancel(self):
         with TemporaryDirectory() as directory:
             runner = self.make_runner(directory)
-            state = runner.run()
+            state = self.run_review_fixture(runner)
         self.assertTrue(runner.client.post_only)
         self.assertTrue(runner.client.heartbeat_before_post)
         self.assertEqual(runner.client.cancelled, ["order-1"])
@@ -165,7 +169,7 @@ class LiveOnceRunnerTests(unittest.TestCase):
     def test_partial_fill_cancels_remainder_immediately(self):
         with TemporaryDirectory() as directory:
             runner = self.make_runner(directory, matched="1.25", seconds=60)
-            state = runner.run()
+            state = self.run_review_fixture(runner)
         self.assertEqual(state["matched_size"], "1.25")
         self.assertEqual(runner.client.cancelled, ["order-1"])
 
@@ -174,15 +178,34 @@ class LiveOnceRunnerTests(unittest.TestCase):
             runner = self.make_runner(directory)
             runner._write_state = lambda state: (_ for _ in ()).throw(OSError("disk full"))
             with self.assertRaisesRegex(OSError, "disk full"):
-                runner.run()
+                self.run_review_fixture(runner)
         self.assertEqual(runner.client.cancelled, ["order-1"])
 
     def test_transient_cancel_failure_is_retried(self):
         with TemporaryDirectory() as directory:
             runner = self.make_runner(directory, cancel_failures=1)
-            state = runner.run()
+            state = self.run_review_fixture(runner)
         self.assertTrue(state["cancel_confirmed"])
         self.assertEqual(runner.client.cancelled, ["order-1", "order-1"])
+
+    def test_public_live_runner_is_hard_disabled_before_any_order_call(self):
+        with TemporaryDirectory() as directory:
+            runner = self.make_runner(directory)
+            with self.assertRaisesRegex(RuntimeError, "independent lifecycle review"):
+                runner.run()
+        self.assertEqual(runner.client.events, [])
+        self.assertEqual(runner.client.cancelled, [])
+
+    def test_public_constructor_is_hard_disabled_before_authentication(self):
+        config = LiveOnceConfig(
+            private_key="0x" + "11" * 32,
+            funder="0x" + "22" * 20,
+            signature_type=3,
+        )
+        with patch.object(LiveOnceRunner, "_authenticated_client") as authenticate:
+            with self.assertRaisesRegex(RuntimeError, "independent lifecycle review"):
+                LiveOnceRunner(config)
+        authenticate.assert_not_called()
 
 
 if __name__ == "__main__":

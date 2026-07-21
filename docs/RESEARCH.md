@@ -141,7 +141,7 @@ On 2026-07-22 the isolated five-share, post-only, maximum-$5 probe successfully 
 - Polymarket rejected the submission with HTTP 403: `Trading restricted in your region`.
 - Post-rejection reconciliation reported zero open orders and the unchanged $20 balance. No order was accepted and no funds moved.
 
-The repository does not bypass or disguise Polymarket's regional restriction. The live probe remains useful for an account and runtime location where Polymarket explicitly permits trading.
+The repository does not bypass or disguise Polymarket's regional restriction. A subsequent independent lifecycle review found the probe unsafe to leave runnable: no replay/concurrency guard, unknown-ack cleanup gaps, account-wide heartbeat side effects, deadline/cancel-response weaknesses, and incomplete fill reconciliation. The public runner is therefore hard-disabled before any SDK/order call pending correction and re-review.
 
 ## Remaining blockers before full two-sided live MM
 

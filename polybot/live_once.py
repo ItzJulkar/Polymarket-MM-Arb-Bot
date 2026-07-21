@@ -16,8 +16,14 @@ from .monitor import Settings, ShadowMonitor
 
 ACK = "I_ACCEPT_REAL_LOSS"
 HARD_MAX_NOTIONAL = D("5")
+LIVE_PROBE_REVIEW_CLEAR = False
 HOST = "https://clob.polymarket.com"
 CHAIN_ID = 137
+
+
+def require_live_probe_review_clear() -> None:
+    if not LIVE_PROBE_REVIEW_CLEAR:
+        raise RuntimeError("LIVE RUN DISABLED: independent lifecycle review found unresolved P0/P1 order-safety issues")
 
 
 @dataclass(frozen=True)
@@ -100,6 +106,7 @@ def percentile(values: list[float], fraction: float) -> float | None:
 
 class LiveOnceRunner:
     def __init__(self, config: LiveOnceConfig, public_client: PolymarketPublicClient | None = None):
+        require_live_probe_review_clear()
         self.config = config
         self.public = public_client or PolymarketPublicClient()
         self.settings = Settings(
@@ -201,6 +208,7 @@ class LiveOnceRunner:
         return response, errors, round((time.perf_counter() - started) * 1000, 3)
 
     def run(self) -> dict[str, Any]:
+        require_live_probe_review_clear()
         from py_clob_client_v2 import OrderArgs, OrderType, PartialCreateOrderOptions
         from py_clob_client_v2.clob_types import OpenOrderParams
         from py_clob_client_v2.order_builder.constants import BUY

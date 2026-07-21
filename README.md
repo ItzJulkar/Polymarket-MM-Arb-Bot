@@ -1,6 +1,6 @@
 # Polymarket BTC 5-minute MM paper execution bot
 
-Status: conservative paper execution on real CLOB WebSocket data. The paper daemon is hard-blocked from live orders. A separate, explicitly armed one-market live probe exists for bounded execution-path validation.
+Status: conservative paper execution on real CLOB WebSocket data. All live execution is currently hard-disabled. The one-market probe remains in the tree for test/review work but cannot run after an independent lifecycle review found unresolved P0/P1 order-safety issues.
 
 ## Current $20 profile
 
@@ -92,7 +92,7 @@ Runtime files:
 
 ## Isolated one-market live probe
 
-`python -m polybot.live_once` is deliberately separate from the paper daemon. It is an execution-path probe, not a claim that the full two-sided market-making strategy is live-ready.
+`python -m polybot.live_once` is deliberately separate from the paper daemon. It is currently fail-closed before any SDK or order call; the documented behavior below describes the intended probe after its lifecycle blockers are corrected and re-reviewed.
 
 Hard limits and behavior:
 
@@ -115,6 +115,6 @@ The result is persisted to `state/live-once.json` without the private key or API
 
 ## Safety gate
 
-The paper monitor's `MODE` must equal `dry_run`; any other value stops startup with `LIVE TRADING IS DISABLED`. Live execution is available only through the separately armed `polybot.live_once` module.
+The paper monitor's `MODE` must equal `dry_run`; any other value stops startup with `LIVE TRADING IS DISABLED`. `polybot.live_once` also stops before any order call until its independent-review P0/P1 findings are corrected.
 
 Before the full two-sided market-making engine can run live, the project still needs authenticated user-WebSocket reconciliation, paired-order atomic risk management, partial-fill hedging, and confirmed merge execution. The one-market probe is intentionally narrower. No wallet or API credentials belong in this repository.
