@@ -1,0 +1,22 @@
+[Unit]
+Description=Polymarket MM + complete-set arb shadow monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/poly-mm-arb-bot
+EnvironmentFile=/home/ubuntu/poly-mm-arb-bot/.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/ubuntu/poly-mm-arb-bot/.venv/bin/python -m polybot --state /home/ubuntu/poly-mm-arb-bot/state/status.json
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/home/ubuntu/poly-mm-arb-bot/state
+
+[Install]
+WantedBy=multi-user.target
